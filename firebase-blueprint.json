@@ -1,0 +1,62 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "An item available for sale in the online store",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The unique product ID" },
+        "name": { "type": "string", "description": "Name of the product" },
+        "description": { "type": "string", "description": "Detailed description of the product" },
+        "price": { "type": "number", "description": "The price of the product in USD" },
+        "imageUrl": { "type": "string", "description": "URL of the product image" },
+        "category": { "type": "string", "description": "Web category of the product" },
+        "stock": { "type": "number", "description": "Remaining quantity in stock" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp when the product was created" }
+      },
+      "required": ["id", "name", "price", "category", "stock"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "A customer purchase containing items, shipping details, and status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The unique order ID" },
+        "userId": { "type": "string", "description": "The UID of the user who placed the order" },
+        "userEmail": { "type": "string", "description": "The email of the user" },
+        "items": { "type": "array", "description": "List of items in this order" },
+        "totalAmount": { "type": "number", "description": "Total amount paid for the order" },
+        "shippingAddress": { "type": "string", "description": "Shipping address entered at checkout" },
+        "status": { "type": "string", "enum": ["pending", "processed", "shipped", "delivered", "cancelled"], "description": "Current status of the order" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp when order was placed" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp when order was last updated" }
+      },
+      "required": ["id", "userId", "userEmail", "items", "totalAmount", "shippingAddress", "status", "createdAt", "updatedAt"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "A registered administrator record used for security rule validation",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "The UID of the administrator" },
+        "email": { "type": "string", "description": "Email address of the administrator" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp when admin privilege was registered" }
+      },
+      "required": ["uid", "email"]
+    }
+  },
+  "firestore": {
+    "products/{productId}": {
+      "schema": { "$ref": "Product" },
+      "description": "Store products list searchable by users and editable by admins"
+    },
+    "orders/{orderId}": {
+      "schema": { "$ref": "Order" },
+      "description": "Customer order records where users can read/write their own and admins can manage"
+    },
+    "admins/{adminId}": {
+      "schema": { "$ref": "Admin" },
+      "description": "Contains list of authorized administrator user IDs"
+    }
+  }
+}

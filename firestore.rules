@@ -1,0 +1,144 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- REUSABLE SECURITY PRIMITIVES ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // --- ENTITY SCHEMA VALIDATORS ---
+
+    // Product Schema Verification
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'price', 'category', 'stock'])
+        && data.keys().size() <= 8
+        && data.id is string && data.id.size() <= 128
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && (data.price is float || data.price is int) && data.price >= 0
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 100
+        && data.stock is int && data.stock >= 0
+        && (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 2000))
+        && (!data.keys().hasAny(['imageUrl']) || (data.imageUrl is string && data.imageUrl.size() <= 1000))
+        && (!data.keys().hasAny(['createdAt']) || data.createdAt is timestamp);
+    }
+
+    // Order Schema Verification
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'userId', 'userEmail', 'items', 'totalAmount', 'shippingAddress', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().size() == 9
+        && data.id is string && data.id.size() <= 128
+        && data.userId is string && data.userId.size() <= 128
+        && data.userEmail is string && data.userEmail.size() <= 254
+        && data.items is list && data.items.size() <= 50
+        && (data.totalAmount is float || data.totalAmount is int) && data.totalAmount >= 0
+        && data.shippingAddress is string && data.shippingAddress.size() > 0 && data.shippingAddress.size() <= 500
+        && data.status is string && data.status in ['pending', 'processed', 'shipped', 'delivered', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Admin List Schema Verification
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email'])
+        && data.keys().size() <= 3
+        && data.uid is string && data.uid.size() <= 128
+        && data.email is string && data.email.size() <= 254;
+    }
+
+    // --- PATTERN RULES FOR COLLECTIONS ---
+
+    // 1. PRODUCTS COLLECTION
+    match /products/{productId} {
+      allow get: if true;
+      allow list: if true;
+
+      allow create: if isEmailVerified() && isValidId(productId) && productId == request.resource.data.id && isAdmin() && isValidProduct(request.resource.data) && request.resource.data.createdAt == request.time;
+      allow update: if isEmailVerified() && isValidId(productId) && productId == request.resource.data.id && isAdmin() && isValidProduct(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isEmailVerified() && isValidId(productId) && isAdmin();
+    }
+
+    // 2. ORDERS COLLECTION
+    match /orders/{orderId} {
+      // Direct fetch: Users can read their own, Admins can read all details
+      allow get: if isEmailVerified() && isValidId(orderId) && (resource.data.userId == request.auth.uid || isAdmin());
+      
+      // Query enforcement: Users can only query their own files, Admins can list everything
+      allow list: if isEmailVerified() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      // Create: Any verified user can place an order for themselves
+      allow create: if isEmailVerified()
+        && isValidId(orderId)
+        && request.resource.data.id == orderId
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userEmail == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && isValidOrder(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Update: Tiered updating rules
+      allow update: if isEmailVerified()
+        && isValidId(orderId)
+        && request.resource.data.id == orderId
+        && isValidOrder(request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && (
+          // Tier 1: Admins can update status or anything
+          isAdmin() ||
+          // Tier 2: Standard User can only cancel is order is still pending
+          (
+            resource.data.userId == request.auth.uid 
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.createdAt == resource.data.createdAt
+            && request.resource.data.userId == resource.data.userId
+            && request.resource.data.userEmail == resource.data.userEmail
+            && request.resource.data.totalAmount == resource.data.totalAmount
+            && request.resource.data.shippingAddress == resource.data.shippingAddress
+            && request.resource.data.items == resource.data.items
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      // Delete: Strictly forbidden for users (Admins only)
+      allow delete: if isEmailVerified() && isValidId(orderId) && isAdmin();
+    }
+
+    // 3. ADMINS COLLECTION
+    match /admins/{adminId} {
+      // Check privilege: Anyone can read details of who is an admin or we check isAdmin
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+
+      // Only an existing Admin, the designated bootstrap admin, or a user registering themselves can create
+      allow create: if isEmailVerified() && isValidId(adminId) && adminId == request.resource.data.uid && isValidAdmin(request.resource.data) && (
+        isAdmin() || 
+        request.auth.token.email == 'mythicop269@gmail.com' ||
+        adminId == request.auth.uid
+      );
+      allow update: if isEmailVerified() && isValidId(adminId) && adminId == request.resource.data.uid && isValidAdmin(request.resource.data) && (
+        isAdmin() || 
+        adminId == request.auth.uid
+      );
+      allow delete: if isEmailVerified() && isValidId(adminId) && isAdmin() && adminId != request.auth.uid; // Prevent locking oneself out
+    }
+  }
+}

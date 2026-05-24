@@ -1,0 +1,6 @@
+{
+  "name": "E-Commerce Web Application",
+  "description": "A full-stack, secure online store featuring real-time product catalogs, cart, checkout, order tracking, and role-based (Admin/User) dashboards powered by Firebase and Express.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
